@@ -2647,8 +2647,6 @@ def main():
             application.run_polling(
                 allowed_updates=Update.ALL_TYPES,
                 drop_pending_updates=True,
-                connect_timeout=30.0,
-                pool_timeout=30.0
             )
             break  # If successful, exit loop
         except Exception as e:
@@ -2665,3 +2663,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+
