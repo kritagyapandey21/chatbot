@@ -149,9 +149,9 @@ DAILY_QUESTIONS = [
     WAITING_FOR_READY, WAITING_FOR_SOURCE, REGISTRATION_STEP,
     WAITING_FOR_DONE, WAITING_FOR_UNDERAGE_RESPONSE,
     DAILY_FOLLOWUP, WAITING_TRADING_STATUS, WAITING_PROFIT_LOSS,
-    WAITING_FOR_ACCOUNT_STATUS, WAITING_FOR_TRADER_ID, WAITING_FOR_AMOUNT,
+    WAITING_FOR_ACCOUNT_STATUS, WAITING_FOR_PLATFORM, WAITING_FOR_TRADER_ID, WAITING_FOR_AMOUNT,
     WAITING_FOR_ADMIN_APPROVAL
-) = range(17)
+) = range(18)
 
 # Admin state management (separate from user conversations)
 admin_awaiting_reply = {}
@@ -163,10 +163,13 @@ class BotConfig:
     def __init__(self):
         # URLs
         self.TELEGRAM_CHANNEL = "https://t.me/TANISHQTRADER"
-        self.YOUTUBE_CHANNEL = "https://youtube.com/@LEARNWITHTANISHQ1"
+        self.YOUTUBE_CHANNEL = "https://www.youtube.com/@learn_with_tanishq/"
         self.REVIEWS_LINK = "https://t.me/your_reviews_channel"
         self.TRADING_LINK = "https://broker-qx.pro/sign-up/?lid=216478"
         self.TRADING_LINK_GLOBAL = "https://market-qx.pro/sign-up/?lid=216478"
+        # Platform-specific links
+        self.PLATFORM_LINK_TOXA = "https://learnwithtanishq.com/toxa"
+        self.PLATFORM_LINK_POCKET = "https://learnwithtanishq.com/pocketoption"
         
         # Media files
         self.INTRO_VIDEO = "intro_video.mp4"
@@ -204,7 +207,9 @@ class BotConfig:
             self.YOUTUBE_CHANNEL,
             self.REVIEWS_LINK,
             self.TRADING_LINK,
-            self.TRADING_LINK_GLOBAL
+            self.TRADING_LINK_GLOBAL,
+            self.PLATFORM_LINK_TOXA,
+            self.PLATFORM_LINK_POCKET
         ]
         
         for url in urls:
@@ -247,9 +252,11 @@ class UserSession:
         self.has_trading_account: Optional[bool] = None
         self.trader_id: Optional[str] = None
         self.account_created_with_link: Optional[bool] = None
+        self.platform: Optional[str] = None
         self.last_activity: Optional[datetime] = datetime.now()
         self.reminder_count: int = 0
         self.last_reminder_sent: Optional[datetime] = None
+        self.platform: Optional[str] = None  # 'toxa' or 'pocket'
         
     def update_state(self, new_state: int):
         self.state = new_state
@@ -959,6 +966,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     session.has_trading_account = None
     session.trader_id = None
     session.account_created_with_link = None
+    session.platform = None
+    session.platform = None
     
     logger.info(f"New user started: {user.id} ({user.username})")
     
@@ -1088,34 +1097,18 @@ async def step_proof_section(update: Update, context: ContextTypes.DEFAULT_TYPE)
     # Send text message after voice note
     await asyncio.sleep(2)
     text_message = (
-        "💲JUST FOLLOW THIS 3 STEPS:\n\n"
-        "1️⃣CREATE NEW QUOTEX ACCOUNT THROUGH THIS LINK:\n"
-        "🇮🇳 https://broker-qx.pro/sign-up/?lid=216478\n\n"
-        "🌍 https://market-qx.pro/sign-up/?lid=216478\n\n"
-        "2️⃣DEPOSIT MINIMUM $150 & USE CODE - TANIX50\n"
-        "YOU WILL GET (150+75=$225)\n\n"
-        "3️⃣SEND ME YOUR TRADER ID ➖@TANISHBAIRAGI✅"
+        "✅ CREATE ACCOUNT THROUGH THIS LINK -\n"
+        "learnwithtanishq.com/toxa\n\n"
+        "Important Points:\n"
+        "✔ VPN OFF hona chahiye\n"
+        "✔ Web version use karna better hai\n"
+        "✔ New email use karna\n"
+        "✔ Same documents se verify kar sakte ho\n\n"
+        "🍃 DEPOSIT 100$ and rest will be same"
     )
     await slow_send_message(update, context, text_message, delay=1.0)
     
-    # Send additional message about Tanix AI videos with YouTube buttons
-    await asyncio.sleep(2)
-    additional_message = (
-        "If you don't know about Tanix AI you can watch these videos. 📹"
-    )
-    
-    keyboard = [
-        [InlineKeyboardButton("TANIX AI 2.0", url="https://youtu.be/-dpkZ31NrBk")],
-        [InlineKeyboardButton("TANIX AI", url="https://youtu.be/iN_ygkoZ4m4")]
-    ]
-    reply_markup = InlineKeyboardMarkup(keyboard)
-    
-    await update.effective_chat.send_message(
-        text=additional_message,
-        reply_markup=reply_markup
-    )
-    
-    # Ask for name after Tanix AI buttons
+    # Proceed to ask for name directly
     await asyncio.sleep(2.0)
     await slow_send_message(
         update, context,
@@ -1345,9 +1338,9 @@ async def handle_account_status(update: Update, context: ContextTypes.DEFAULT_TY
             f"Accha {personalized_msg}, koi baat nahi! Hum new account banayenge. ✅"
         )
         
-        # Send registration instructions
-        await asyncio.sleep(1.5)
-        return await send_registration_instructions(update, context, session)
+        # Ask platform selection first
+        await asyncio.sleep(1.0)
+        return await ask_platform_selection(update, context, session)
 
 async def handle_account_link_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     """Handle if account was created with our link."""
@@ -1373,7 +1366,7 @@ async def handle_account_link_status(update: Update, context: ContextTypes.DEFAU
             "2. Profile section mein jao\n"
             "3. Wahan tumhara Trader ID dikhega\n"
             "4. Us ID ko yahan send karo\n\n"
-            "Format: 12345678 (Only Numeric Digit Allowed)"
+            "Format: 4-10 letters/digits allowed (e.g., 1234ABCD)"
         )
         
         session.update_state(WAITING_FOR_TRADER_ID)
@@ -1384,56 +1377,77 @@ async def handle_account_link_status(update: Update, context: ContextTypes.DEFAU
         session.account_created_with_link = False
         
         await query.edit_message_text(
-            f"{personalized_msg}, agar tumhara account meri link se nahi hai, toh kuch issues ho sakte hain:"
+            f"{personalized_msg}, aaiye sahi tracking aur support ke liye naya account banate hain. Pehle platform choose karein:"
         )
-        
-        await asyncio.sleep(1.5)
-        
-        # Send important warning message
-        warning_message = (
-            "⚠️ **IMPORTANT NOTICE** ⚠️\n\n"
-            "✅ AGAR APKA ACCOUNT MERI LINK SE NAHI HAI\n\n"
-            "✅ DELETE YOUR OLD ACCOUNT AND CREATE NEW QUOTEX ACCOUNT WITH MY LINK\n"
-            "USE NEW EMAIL\n\n"
-            "✅ NO PROBLEM AGAIN VERIFY WITH SAME DOCUMENTS\n\n"
-            "✅ CREATE QUOTEX ACCOUNT THROUGH THIS LINK -\n"
-            f"🇮🇳 {config.TRADING_LINK}\n"
-            f"🌎 {config.TRADING_LINK_GLOBAL}\n\n"
-            "🍃 DEPOSIT 150$ with Bonus\n\n"
-            "🍾 APPLY PROMO CODE - TANISHQ50 OR TANIX50\n\n"
-            "SEND TRADER ID HERE\n\n"
-            "Kyun zaroori hai?\n"
-            "• Proper tracking ke liye\n"
-            "• Bonuses aur benefits ke liye\n"
-            "• Personal guidance ke liye\n"
-            "• Support system ke liye"
+        await asyncio.sleep(1.0)
+        return await ask_platform_selection(update, context, session)
+
+async def ask_platform_selection(update: Update, context: ContextTypes.DEFAULT_TYPE, session: UserSession) -> int:
+    """Ask user to choose a platform before sending account creation links."""
+    keyboard = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("🧠 Toxa", callback_data='platform_toxa'),
+            InlineKeyboardButton("📦 Pocket Option", callback_data='platform_pocket')
+        ]
+    ])
+    await slow_send_message(
+        update, context,
+        "Kaunsi platform par account banana chahoge?",
+        reply_markup=keyboard,
+        delay=1.0
+    )
+    session.update_state(WAITING_FOR_PLATFORM)
+    return WAITING_FOR_PLATFORM
+
+async def handle_platform_selection(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    """Handle platform selection and send corresponding instructions."""
+    query = update.callback_query
+    await query.answer()
+    user_id = query.from_user.id
+    session = get_user_session(user_id)
+    personalized_msg = session.name or "bro"
+
+    if query.data == 'platform_toxa':
+        session.platform = 'toxa'
+        # Send Toxa instructions
+        reg_msg = (
+            f"Ab hum nya account bnayenge Toxa par\n\n"
+            f"Follow these steps carefully: 👇\n\n"
+            f"✅ CREATE ACCOUNT THROUGH THIS LINK -\n{config.PLATFORM_LINK_TOXA}\n\n"
+            "Important Points:\n"
+            "✔ VPN OFF hona chahiye\n"
+            "✔ Web version use karna better hai\n"
+            "✔ New email use karna\n"
+            "✔ Same documents se verify kar sakte ho\n\n"
+            "🍃 DEPOSIT 100$\n\n"
         )
-        
-        keyboard = InlineKeyboardMarkup([
-            [InlineKeyboardButton("✅ CREATE NEW ACCOUNT", url=config.TRADING_LINK)],
-            [InlineKeyboardButton("🌎 GLOBAL LINK", url=config.TRADING_LINK_GLOBAL)]
-        ])
-        
-        await slow_send_message(
-            update, context,
-            warning_message,
-            reply_markup=keyboard,
-            delay=1.5
+        await query.edit_message_text(reg_msg)
+        # Link is already included above; no extra button/message needed
+        # Send trader ID prompt as a separate message
+        await asyncio.sleep(0.8)
+        await slow_send_message(update, context, "Agr aapka account successfully humari link se ban gya h then send your trader id here.", delay=0.8)
+        session.update_state(WAITING_FOR_TRADER_ID)
+        return WAITING_FOR_TRADER_ID
+    else:
+        session.platform = 'pocket'
+        # Send Pocket Option instructions
+        reg_msg = (
+            f"Ab hum nya account bnayenge Pocket Option pr\n\n"
+            f"Follow these steps carefully: 👇\n\n"
+            f"✅ CREATE ACCOUNT THROUGH THIS LINK -\n{config.PLATFORM_LINK_POCKET}\n\n"
+            "Important Points:\n"
+            "✔ VPN OFF hona chahiye\n"
+            "✔ Web version use karna better hai\n"
+            "✔ New email use karna\n"
+            "✔ Same documents se verify kar sakte ho\n\n"
+            "🍃 DEPOSIT 100$ with Bonus\n\n"
+            "🍾 APPLY PROMO CODE - TANISHQ\n\n"
         )
-        
-        await asyncio.sleep(2.0)
-        
-        await slow_send_message(
-            update, context,
-            f"{personalized_msg}, new account create karne ke baad mujhe TRADER ID yahan send karna.\n\n"
-            "Trader ID find karne ka tareeka:\n"
-            "1. Quotex app ya website open karo\n"
-            "2. Profile section mein jao\n"
-            "3. Wahan tumhara Trader ID dikhega\n"
-            "4. Us ID ko yahan send karo",
-            delay=1.5
-        )
-        
+        await query.edit_message_text(reg_msg)
+        # Link is already included above; no extra button/message needed
+        # Send trader ID prompt as a separate message
+        await asyncio.sleep(0.8)
+        await slow_send_message(update, context, "Agr aapka account successfully humari link se ban gya h then send your trader id here.", delay=0.8)
         session.update_state(WAITING_FOR_TRADER_ID)
         return WAITING_FOR_TRADER_ID
 
@@ -1444,13 +1458,14 @@ async def handle_trader_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     
     trader_id = update.message.text.strip()
     
-    # Validate trader ID: must be exactly 8 digits
-    if not trader_id.isdigit() or len(trader_id) != 8:
+    # Validate trader ID: 4-11 alphanumeric characters
+    import re
+    if not re.fullmatch(r"[A-Za-z0-9]{4,11}", trader_id):
         await slow_send_message(
             update, context,
-            "❌ Aapko sirf trader id 8 digit ki daalni h.\n"
-            "Eg- 12345678\n\n"
-            "Kripya apni 8 digit trader ID dobara send karein.",
+            "❌ Trader ID 4 se 11 characters (letters/digits) me bhejein.\n"
+            "Example: 12345ABCD\n\n"
+            "Kripya apni sahi Trader ID dobara send karein.",
             delay=1.0
         )
         return WAITING_FOR_TRADER_ID
@@ -1465,13 +1480,21 @@ async def handle_trader_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         personalized_msg = session.name
     
     # Valid trader ID
-    if len(trader_id) == 8:
+    if True:
         await slow_send_message(
             update, context,
             f"Perfect {personalized_msg}! ✅\n"
             f"Trader ID received: {trader_id}\n\n"
             "Main isko verify karta hoon aur tumhare account details check karta hoon.\n"
             "Thoda wait karo... ⏳",
+            delay=1.0
+        )
+
+        # Polite Hinglish assurance about signals group link after verification
+        await asyncio.sleep(0.8)
+        await slow_send_message(
+            update, context,
+            "Please thoda sa wait karo 🙏\n\nAdmin verification complete hote hi main aapko trading signals group ka link bhejunga —\njiski madad se aap regularly profit bana paoge.\n\nAgar koi doubt ho to yahin par message kar dena, main help kar dunga. ✨",
             delay=1.0
         )
         
@@ -1540,6 +1563,15 @@ async def handle_trader_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 delay=1.0
             )
             
+            # Polite assurance about signals group link in Hinglish
+            await asyncio.sleep(0.8)
+            await slow_send_message(
+                update, context,
+                "Verification complete hote hi main aapko trading signals wale group ka link provide karunga.\n"
+                "Uski madad se aap profit bana paoge. Thoda sa wait karein, main jaldi update karta hoon. 😊",
+                delay=1.0
+            )
+            
         except Exception as e:
             logger.error(f"Error sending to admin: {e}")
             await slow_send_message(
@@ -1554,18 +1586,7 @@ async def handle_trader_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         return WAITING_FOR_ADMIN_APPROVAL
         
     else:
-        await slow_send_message(
-            update, context,
-            f"{personalized_msg}, yeh sahi Trader ID nahi lag raha. Please check karo:\n\n"
-            "1. Quotex app ya website pe profile section mein jao\n"
-            "2. Trader ID wahan clearly dikhega\n"
-            "3. Woh ID yahan bhejo (only numbers allowed)\n\n"
-            "Example: 12345678 (Only Numeric Digit Allowed)",
-            delay=1.0
-        )
-        
-        # Stay in same state to get correct ID
-        return WAITING_FOR_TRADER_ID
+        pass
 
 async def send_registration_instructions(update: Update, context: ContextTypes.DEFAULT_TYPE, session: UserSession) -> int:
     """Send registration instructions for new users."""
@@ -1609,7 +1630,7 @@ async def send_registration_instructions(update: Update, context: ContextTypes.D
         "2. Profile section mein jao\n"
         "3. Wahan tumhara Trader ID dikhega\n"
         "4. Us ID ko yahan send karo\n\n"
-        "Format: 12345678 (Only Numeric Digit Allowed)",
+        "Format: 4-10 letters/digits allowed (e.g., 1234ABCD)",
         delay=1.5
     )
     
@@ -1627,6 +1648,8 @@ async def handle_underage_response(update: Update, context: ContextTypes.DEFAULT
         keyboard = InlineKeyboardMarkup([
             [InlineKeyboardButton("🎥 YouTube Learning Playlist", url=config.YOUTUBE_CHANNEL)],
             [InlineKeyboardButton("📚 Telegram Education Channel", url=config.TELEGRAM_CHANNEL)],
+            [InlineKeyboardButton("🧠 Toxa (Paper Trading)", url=config.PLATFORM_LINK_TOXA)],
+            [InlineKeyboardButton("📦 Pocket Option (Paper Trading)", url=config.PLATFORM_LINK_POCKET)],
             [InlineKeyboardButton("📊 Paper Trading Apps", callback_data='paper_trading_info')]
         ])
         
@@ -1659,9 +1682,9 @@ async def handle_underage_response(update: Update, context: ContextTypes.DEFAULT
         await slow_send_message(
             update, context,
             "**Recommended Paper Trading Apps:**\n"
-            "• TradingView (Paper Trading)\n"
-            "• Investopedia Simulator\n"
-            "• MetaTrader Demo Account\n\n"
+            "• Toxa (Paper Trading): " + str(config.PLATFORM_LINK_TOXA) + "\n"
+            "• Pocket Option (Paper Trading): " + str(config.PLATFORM_LINK_POCKET) + "\n"
+            "• Use Demo Account\n\n"
             "₹1 lakh virtual money se start karo aur practice karo!\n\n"
             "Yaad rakhna: Best traders woh hain jo pehle years learning me spend karte hain. 💡",
             delay=1.5
@@ -1695,7 +1718,9 @@ async def handle_paper_trading_info(update: Update, context: ContextTypes.DEFAUL
     
     keyboard = InlineKeyboardMarkup([
         [InlineKeyboardButton("📺 YouTube Tutorials", url=config.YOUTUBE_CHANNEL)],
-        [InlineKeyboardButton("💬 Telegram Community", url=config.TELEGRAM_CHANNEL)]
+        [InlineKeyboardButton("💬 Telegram Community", url=config.TELEGRAM_CHANNEL)],
+        [InlineKeyboardButton("🧠 Toxa (Paper Trading)", url=config.PLATFORM_LINK_TOXA)],
+        [InlineKeyboardButton("📦 Pocket Option (Paper Trading)", url=config.PLATFORM_LINK_POCKET)]
     ])
     
     await slow_send_message(
@@ -1717,6 +1742,8 @@ async def handle_paper_trading_info(update: Update, context: ContextTypes.DEFAUL
         "4. Apna performance track karo\n"
         "5. Mistakes se seekho\n\n"
         "✅ **Recommended Platforms:**\n"
+        "• Toxa (Paper Trading): " + str(config.PLATFORM_LINK_TOXA) + "\n"
+        "• Pocket Option (Paper Trading): " + str(config.PLATFORM_LINK_POCKET) + "\n"
         "• TradingView Paper Trading\n"
         "• Investopedia Simulator\n"
         "• MetaTrader 4/5 Demo\n"
@@ -1890,6 +1917,32 @@ async def approve_trader_id(update: Update, context: ContextTypes.DEFAULT_TYPE, 
                 text=custom_message
             )
         
+        # Send signals channel link based on trader ID length (along with other guidance)
+        try:
+            trader_id = str(verification_data.get('trader_id', '')).strip()
+            if trader_id.isdigit() and len(trader_id) == 9:
+                signals_msg = (
+                    "Tanix Ai Signals Channel👑\n\n"
+                    "Join - https://t.me/+7itdlxaEbPY1MmM1\n\n"
+                    "Check Pinned Messages.\n"
+                    "Do money management properly.\n"
+                    "Do not take any loss."
+                )
+                await asyncio.sleep(1)
+                await context.bot.send_message(chat_id=user_id, text=signals_msg)
+            elif trader_id.isdigit() and len(trader_id) == 5:
+                signals_msg = (
+                    "Tanix Ai Signals Channel👑\n\n"
+                    "Join -https://t.me/+Ut2pYuI3xz4xZGVl\n\n"
+                    "Check Pinned Messages.\n"
+                    "Do money management properly.\n"
+                    "Do not take any loss."
+                )
+                await asyncio.sleep(1)
+                await context.bot.send_message(chat_id=user_id, text=signals_msg)
+        except Exception as e:
+            logger.error(f"Error sending signals channel link to user {user_id}: {e}")
+
         await asyncio.sleep(1.5)
         
         # Send daily timetable guidance
@@ -2006,44 +2059,37 @@ async def deny_trader_id(update: Update, context: ContextTypes.DEFAULT_TYPE, use
         personalized_msg = verification_data['name']
     
     try:
-        # Send denial message
+        # Send denial message with platform selection per new flow
         denial_msg = (
-            f"{personalized_msg}, lagta h aapka account hmare link se nahi bana hai.\n\n"
-            f"Koi baat nahi hum naya account banayenge.\n\n"
-            f"✅ DELETE YOUR OLD ACCOUNT AND CREATE NEW QUOTEX ACCOUNT WITH MY LINK\n"
-            f"USE NEW EMAIL\n\n"
-            f"✅ NO PROBLEM AGAIN VERIFY WITH SAME DOCUMENTS\n\n"
-            f"✅ CREATE QUOTEX ACCOUNT THROUGH THIS LINK -\n"
-            f"🇮🇳 {config.TRADING_LINK}\n"
-            f"🌎 {config.TRADING_LINK_GLOBAL}\n\n"
-            f"🍃 DEPOSIT 150$ with Bonus\n\n"
-            f"🍾 APPLY PROMO CODE - TANISHQ50 OR TANIX50\n\n"
-            f"SEND TRADER ID HERE"
+            f"{personalized_msg}, lagta hai aapka account hamari link se nahi bana hai.\n\n"
+            f"Koi baat nahi — chalo new account banate hain. Pehle platform choose karo:"
         )
-        
+
         keyboard = InlineKeyboardMarkup([
-            [InlineKeyboardButton("✅ CREATE ACCOUNT (INDIA)", url=config.TRADING_LINK)],
-            [InlineKeyboardButton("🌎 CREATE ACCOUNT (GLOBAL)", url=config.TRADING_LINK_GLOBAL)]
+            [
+                InlineKeyboardButton("📈 Toxa", callback_data='platform_toxa'),
+                InlineKeyboardButton("💼 Pocket Option", callback_data='platform_pocket')
+            ]
         ])
-        
+
         await context.bot.send_message(
             chat_id=user_id,
             text=denial_msg,
             reply_markup=keyboard
         )
-        
-        # Reset to trader ID state
-        session.update_state(WAITING_FOR_TRADER_ID)
-        
+
+        # Move to platform selection state
+        session.update_state(WAITING_FOR_PLATFORM)
+
         # Remove from pending
         del pending_verifications[user_id]
-        
-        logger.info(f"User {user_id} denied verification")
-        
+
+        logger.info(f"User {user_id} denied verification; prompted for platform selection")
+
     except Exception as e:
         logger.error(f"Error sending denial to user {user_id}: {e}")
-    
-    return WAITING_FOR_TRADER_ID
+
+    return WAITING_FOR_PLATFORM
 
 async def handle_message_during_approval(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     """Handle messages when user is in WAITING_FOR_ADMIN_APPROVAL state.
@@ -2090,10 +2136,9 @@ async def partially_allow_trader_id(update: Update, context: ContextTypes.DEFAUL
             f"Dekho {personalized_msg},\n\n"
             f"Aapne id create kar li hai\n"
             f"Ab bas apko deposit karna hai\n"
-            f"Minimum aap 150$ add karlo\n\n"
-            f"Aur bonus code ye dono me se koi bhi le sakte ho:\n"
-            f"✅ TANISHQ50\n"
-            f"✅ TANIX50\n\n"
+            f"Minimum aap 100$ add karlo\n\n"
+            f"Aur bonus code is:\n"
+            f"✅ TANISHQ\n\n"
             f"And send your trader id here."
         )
         
@@ -2509,6 +2554,9 @@ def main():
             WAITING_FOR_ACCOUNT_STATUS: [
                 CallbackQueryHandler(handle_account_link_status, pattern='^account_with_|^account_without_'),
                 CallbackQueryHandler(handle_account_status, pattern='^account_(yes|no)$')
+            ],
+            WAITING_FOR_PLATFORM: [
+                CallbackQueryHandler(handle_platform_selection, pattern='^platform_(toxa|pocket)$')
             ],
             WAITING_FOR_TRADER_ID: [
                 MessageHandler(filters.TEXT & ~filters.COMMAND, handle_trader_id)
